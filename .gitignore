@@ -1,0 +1,21 @@
+.env
+venv/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+logs/
+*.log
+score.json
+dist/
+build/
+*.egg-info/
+.coverage
+htmlcov/
+
+# API 密钥（禁止提交）
+.env
+.env.local

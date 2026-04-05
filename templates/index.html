@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DRG分组放大镜</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background: #f5f7fa; }
+        .card { border: none; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+        .result-card { background: white; border-radius: 12px; padding: 20px; margin-top: 20px; }
+        .drg-code { font-size: 1.4em; font-weight: bold; color: #2563eb; }
+        .drg-weight { color: #6b7280; font-size: 0.9em; }
+        .path-item { padding: 4px 0; border-left: 3px solid #dbeafe; padding-left: 12px; margin: 4px 0; }
+        .alt-group { background: #fef9c3; border-radius: 8px; padding: 12px; margin: 8px 0; }
+        .risk { color: #dc2626; }
+        .suggestion { color: #059669; }
+        pre { background: #1e293b; color: #e2e8f0; padding: 16px; border-radius: 8px; white-space: pre-wrap; font-size: 0.85em; }
+        .copy-btn { cursor: pointer; }
+    </style>
+</head>
+<body>
+<div class="container py-4">
+    <div class="text-center mb-4">
+        <h2 class="fw-bold" style="color:#1e40af">DRG分组放大镜</h2>
+        <p class="text-muted">输入病历信息，获取 DRG 分组依据说明</p>
+    </div>
+
+    <div class="row">
+        <div class="col-lg-5">
+            <div class="card p-4 mb-3">
+                <h5 class="mb-3">病历信息</h5>
+                <div class="mb-3">
+                    <label class="form-label">主要诊断编码</label>
+                    <input type="text" class="form-control" id="primaryDiagnosis" placeholder="如：S72.001">
+                    <input type="text" class="form-control mt-2" id="primaryDiagnosisName" placeholder="诊断名称（可选）">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">手术/操作编码（多个用逗号分隔）</label>
+                    <input type="text" class="form-control" id="operations" placeholder="如：00.7,81.51">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">次要诊断编码（多个用逗号分隔）</label>
+                    <input type="text" class="form-control" id="secondaryDiagnoses" placeholder="如：M80.001">
+                </div>
+                <div class="mb-3 form-check">
+                    <input type="checkbox" class="form-check-input" id="useLlm">
+                    <label class="form-check-label" for="useLlm">启用 LLM 解释润色（需配置 API Key）</label>
+                </div>
+                <button class="btn btn-primary w-100" onclick="doGroup()">分析分组</button>
+            </div>
+
+            <div class="card p-3">
+                <h6 class="mb-2">快速示例</h6>
+                <button class="btn btn-outline-primary btn-sm mb-2" onclick="loadExample(1)">髋关节置换</button>
+                <button class="btn btn-outline-primary btn-sm mb-2" onclick="loadExample(2)">股骨手术</button>
+                <button class="btn btn-outline-primary btn-sm mb-2" onclick="loadExample(3)">脑出血</button>
+                <button class="btn btn-outline-primary btn-sm mb-2" onclick="loadExample(4)">阑尾炎</button>
+                <button class="btn btn-outline-primary btn-sm mb-2" onclick="loadExample(5)">急性心梗支架</button>
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            <div class="card p-4" style="min-height:400px">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">分组结果</h5>
+                    <button class="btn btn-outline-secondary btn-sm copy-btn" onclick="copyResult()">复制结果</button>
+                </div>
+                <div id="resultArea">
+                    <p class="text-muted text-center mt-5">请在左侧输入病历信息，点击"分析分组"</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const examples = {
+    1: {primaryDiagnosis:'S72.001', primaryDiagnosisName:'股骨颈骨折', operations:'00.7,81.51', secondaryDiagnoses:'M80.001'},
+    2: {primaryDiagnosis:'S72.301', primaryDiagnosisName:'股骨干骨折', operations:'79.15,79.25', secondaryDiagnoses:'M81.002'},
+    3: {primaryDiagnosis:'I60.901', primaryDiagnosisName:'脑出血（非创伤性）', operations:'38.12,39.72', secondaryDiagnoses:'I63.901'},
+    4: {primaryDiagnosis:'K35.902', primaryDiagnosisName:'急性阑尾炎', operations:'47.01', secondaryDiagnoses:'K63.101'},
+    5: {primaryDiagnosis:'I21.902', primaryDiagnosisName:'急性ST段抬高型心肌梗死', operations:'36.06,37.22', secondaryDiagnoses:'I25.102,E11.901'}
+};
+
+function loadExample(n) {
+    const ex = examples[n];
+    document.getElementById('primaryDiagnosis').value = ex.primaryDiagnosis;
+    document.getElementById('primaryDiagnosisName').value = ex.primaryDiagnosisName;
+    document.getElementById('operations').value = ex.operations;
+    document.getElementById('secondaryDiagnoses').value = ex.secondaryDiagnoses;
+}
+
+let currentResult = '';
+
+async function doGroup() {
+    const resultArea = document.getElementById('resultArea');
+    resultArea.innerHTML = '<p class="text-center mt-4">分析中...</p>';
+
+    const data = {
+        primary_diagnosis: { code: document.getElementById('primaryDiagnosis').value.trim(), name: document.getElementById('primaryDiagnosisName').value.trim() },
+        operations: document.getElementById('operations').value.trim().split(',').map(s => s.trim()).filter(Boolean).map(code => ({code})),
+        secondary_diagnoses: document.getElementById('secondaryDiagnoses').value.trim().split(',').map(s => s.trim()).filter(Boolean).map(code => ({code})),
+        use_llm: document.getElementById('useLlm').checked
+    };
+
+    try {
+        const resp = await fetch('/api/group', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(data)
+        });
+        const json = await resp.json();
+        if (json.error) {
+            resultArea.innerHTML = '<div class="alert alert-danger">' + json.error + '</div>';
+            return;
+        }
+        renderResult(json);
+    } catch(e) {
+        resultArea.innerHTML = '<div class="alert alert-danger">请求失败: ' + e.message + '</div>';
+    }
+}
+
+function renderResult(data) {
+    const result = data.result;
+    const explanation = data.explanation;
+    currentResult = explanation;
+
+    let html = '';
+    if (result.primary_group) {
+        const pg = result.primary_group;
+        html += '<div class="mb-3">';
+        html += '<span class="drg-code">' + pg.code + '</span> ';
+        html += '<span class="drg-weight">' + pg.name + '（权重: ' + pg.weight + '）</span>';
+        html += '</div>';
+        html += '<div class="mb-3">\n';
+        html += '<strong>MDC:</strong> ' + pg.mdc + ' ' + pg.mdc_name + '<br>';
+        html += '<strong>ADRG:</strong> ' + pg.adrg + ' ' + pg.adrg_name;
+        html += '</div>';
+
+        if (result.alternative_groups && result.alternative_groups.length) {
+            html += '<div class="alt-group mb-3">\n';
+            html += '<strong>相邻组对比：</strong><br>';
+            result.alternative_groups.forEach(alt => {
+                html += '· <strong>' + alt.code + ' ' + alt.name + '</strong>（权重: ' + alt.weight + '）<br>';
+            });
+            html += '</div>';
+        }
+
+        if (result.risk_flags && result.risk_flags.length) {
+            html += '<div class="risk mb-2"><strong>风险提示：</strong> ' + result.risk_flags.join('; ') + '</div>';
+        }
+
+        if (result.not_matched_rules && result.not_matched_rules.length) {
+            html += '<div class="mb-2"><strong>未满足规则：</strong> ' + result.not_matched_rules.join('; ') + '</div>';
+        }
+    } else {
+        html += '<div class="alert alert-warning">无法匹配DRG分组，请检查输入的诊断/手术编码。</div>';
+    }
+
+    html += '<hr><pre>' + escapeHtml(explanation) + '</pre>';
+
+    resultArea.innerHTML = html;
+}
+
+function escapeHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function copyResult() {
+    if (!currentResult) return;
+    navigator.clipboard.writeText(currentResult).then(() => {
+        alert('已复制到剪贴板');
+    });
+}
+</script>
+</body>
+</html>
